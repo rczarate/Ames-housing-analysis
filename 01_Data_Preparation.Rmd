@@ -1,0 +1,86 @@
+---
+title: "Ames Housing | 01 Data Preparation and Exploratory Analysis"
+output: html_document
+---
+
+## Purpose
+This analysis uses **real Ames, Iowa housing transactions** (2,930 observations and 82 original fields), not simulated housing records. I inspect the full dataset, missingness, distributions, correlations, and relationships with sale price. The analysis is adapted from my original housing project (it is an exploratory regression and model-validation study); results from the original 2,000-row working sample should not be assumed to reproduce exactly. 
+```{r setup, message=FALSE}
+# Install once if needed: install.packages(c("AmesHousing", "dplyr", "ggplot2", "knitr"))
+library(AmesHousing)
+library(dplyr)
+library(ggplot2)
+library(knitr)
+```
+
+## 1. Import the original dataset
+The `ames_raw` dataset preserves the original field names and original 82-column structure. We convert spaces to periods to match the notation in my original R code.
+```{r import}
+data("ames_raw", package = "AmesHousing")
+housing <- as.data.frame(ames_raw)
+names(housing) <- make.names(names(housing))
+stopifnot(nrow(housing) == 2930, ncol(housing) == 82)
+dim(housing)
+head(housing[, 1:8])
+```
+
+## 2. Missing values and descriptive statistics
+Some missing categories mean a feature is absent (for example, no alley or pool). These are not automatically imputed as missing numeric values.
+```{r missingness}
+missing_counts <- sort(colSums(is.na(housing)), decreasing = TRUE)
+head(missing_counts, 20)
+summary(housing[c("SalePrice", "Lot.Area", "Gr.Liv.Area", "Bedroom.AbvGr", "Pool.Area")])
+```
+
+## 3. Exploratory distributions and bivariate relationships
+```{r exploration, fig.width=8, fig.height=5}
+ggplot(housing, aes(x = SalePrice)) + geom_histogram(bins = 40) + labs(title = "Sale price distribution")
+ggplot(housing, aes(x = Gr.Liv.Area, y = SalePrice)) + geom_point(alpha = .35) + geom_smooth(method = "lm", se = FALSE) + labs(title = "Living area and sale price")
+ggplot(housing, aes(x = factor(Bedroom.AbvGr), y = SalePrice)) + geom_boxplot() + labs(x = "Bedrooms above grade", title = "Sale price by bedrooms")
+```
+
+## 4. Original-style univariate screening and pairwise plots
+The original report used single-predictor R-squared comparisons as one exploratory screening tool. These are descriptive and do not measure adjusted or causal effects.
+```{r univariate-screen}
+candidates <- c("Lot.Area", "Gr.Liv.Area", "Bedroom.AbvGr", "Pool.Area",
+                "Overall.Qual", "Total.Bsmt.SF", "Garage.Area",
+                "Year.Built", "Year.Remod.Add", "Lot.Frontage", "Full.Bath")
+univariate <- do.call(rbind, lapply(candidates, function(v) {
+  dat <- housing[complete.cases(housing[, c("SalePrice", v)]), ]
+  fit <- lm(reformulate(v, response = "SalePrice"), data = dat)
+  data.frame(predictor = v, n = nobs(fit), R2 = summary(fit)$r.squared)
+}))
+knitr::kable(univariate[order(-univariate$R2), ], digits = 3)
+
+#Predictor: The housing characteristic being examined.
+#n: Number of homes with available data for that characteristic.
+#R²: Proportion of variation in sale prices explained by that predictor alone.
+#Overall quality and above-ground living area are the strongest individual predictors of sale price among those examined, while lot area, bedroom count, and pool area have relatively little explanatory power when considered independently. Overall quality (R^2 = 0.639) and above-ground living area (R^2 = 0.500) explained the greatest variation in sale prices individually, while lot area, bedrooms, and pool area showed substantially weaker relationships. Note, these results help explain why multiple regression and interaction analysis are important: a variable with low individual explanatory power may still contribute useful information when considered alongside other housing characteristics.
+
+```
+
+## 5. Pairwise plots and correlation screening
+As in my original project, I examine correlated predictors before fitting multivariable models. Pairwise correlations are descriptive screening tools, not automatic rules for excluding variables.
+```{r correlations}
+vars <- c("SalePrice", "Lot.Area", "Lot.Frontage", "Gr.Liv.Area", "X1st.Flr.SF", "X2nd.Flr.SF", "Total.Bsmt.SF", "Bsmt.Unf.SF", "Garage.Area", "Garage.Cars", "Overall.Qual", "Bedroom.AbvGr")
+num <- housing[, vars]
+round(cor(num, use = "pairwise.complete.obs"), 2)
+pairs(num[, c("SalePrice", "Lot.Area", "Gr.Liv.Area", "Total.Bsmt.SF", "Garage.Area")], pch = 16, cex = .3)
+```
+
+## 6. Construct the pool indicator and a modeling sample
+The original project recoded pool area to a binary indicator to study whether a home had a pool. I retain the raw pool area and create a separate indicator; the sample for modeling is limited to complete cases for the prespecified candidate predictors.
+```{r modeling-data}
+housing$has_pool <- as.integer(housing$Pool.Area > 0)
+model_vars <- c("SalePrice", "Lot.Frontage", "Total.Bsmt.SF", "Lot.Area", "Garage.Area", "Gr.Liv.Area", "Neighborhood", "Overall.Qual", "Year.Built", "Year.Remod.Add", "Mas.Vnr.Area", "BsmtFin.SF.1", "Bedroom.AbvGr", "Garage.Finish", "has_pool", "Kitchen.Qual", "Full.Bath", "Fireplaces")
+model_data <- housing[complete.cases(housing[, model_vars]), , drop = FALSE]
+# Keep ALL 82 original fields plus has_pool; model selection uses model_vars.
+stopifnot(all(model_vars %in% names(model_data)))
+model_data$Neighborhood <- factor(model_data$Neighborhood)
+model_data$Garage.Finish <- factor(model_data$Garage.Finish)
+model_data$Kitchen.Qual <- factor(model_data$Kitchen.Qual)
+cat("Pool homes in complete-case sample:", sum(model_data$has_pool), "\n")
+cat("Complete-case modeling rows:", nrow(model_data), "\n")
+dir.create("data", showWarnings = FALSE)
+saveRDS(model_data, "data/model_data.rds")
+```

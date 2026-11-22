@@ -1,0 +1,107 @@
+---
+title: "Ames Housing | 02 Regression and Model Selection"
+output: html_document
+---
+
+## Purpose
+My original project compared manually specified regressions with bidirectional stepwise searches using AIC and BIC, examined coefficient significance with Bonferroni adjustments, and investigated interaction terms. This notebook recreates that analytical workflow on the **full original dataset's complete-case modeling subset**. It does not claim to reproduce my historical fitted coefficients.
+
+```{r setup}
+model_data <- readRDS("data/model_data.rds")
+```
+
+## 1. Baseline and candidate models
+# The three focal predictors in the original project were lot area, bedrooms above grade, and whether the property has a pool. We also evaluate living area, basement area, quality, garage, and other housing features.
+```{r models}
+base_model <- lm(SalePrice ~ Lot.Area + Bedroom.AbvGr + has_pool, data = model_data)
+full_model <- lm(SalePrice ~ Lot.Area + Bedroom.AbvGr + has_pool + Gr.Liv.Area +
+                   Total.Bsmt.SF + Garage.Area + Overall.Qual + Year.Built +
+                   Year.Remod.Add + Lot.Frontage + BsmtFin.SF.1 + Mas.Vnr.Area +
+                   Neighborhood + Garage.Finish + Kitchen.Qual + Full.Bath + Fireplaces,
+                 data = model_data)
+summary(base_model) 
+summary(full_model)
+anova(base_model, full_model)
+#Compare baseline and expanded regression models to assess whether additional housing characteristics significantly improve explanatory power. Adding housing characteristics significantly improved model fit compared with the baseline model containing lot area, bedrooms, and pool ownership (F = 282.96, p < 0.001).
+```
+
+## 2. AIC versus BIC stepwise selection
+# AIC and BIC use different penalties for model complexity. Stepwise selection is exploratory and can produce unstable inference, so these are candidate models rather than proof of a uniquely best model.
+```{r stepwise}
+aic_model <- step(full_model, scope = list(lower = formula(base_model), upper = formula(full_model)),
+                  direction = "both", trace = 0)
+bic_model <- step(full_model, scope = list(lower = formula(base_model), upper = formula(full_model)),
+                  direction = "both", k = log(nobs(full_model)), trace = 0)
+comparison <- data.frame(model = c("Baseline", "Full", "AIC", "BIC"),
+                         AIC = sapply(list(base_model, full_model, aic_model, bic_model), AIC),
+                         BIC = sapply(list(base_model, full_model, aic_model, bic_model), BIC),
+                         adj_R2 = sapply(list(base_model, full_model, aic_model, bic_model), function(m) summary(m)$adj.r.squared))
+knitr::kable(comparison, digits = 2)
+
+#The full model substantially improved explanatory power over the baseline (adjusted R^2 = 0.86 vs. 0.11), while AIC and BIC selection produced identical, slightly more parsimonious models with better fit statistics.
+```
+
+## 3. Multiple-comparison adjustments
+# Bonferroni adjustment **increases or leaves unchanged** p-values; it does not lower them. Inference after selecting variables using the same dataset should be interpreted cautiously.
+```{r bonferroni}
+coef_table <- summary(bic_model)$coefficients
+adjusted_p <- p.adjust(coef_table[-1, 4], method = "bonferroni")
+knitr::kable(data.frame(term = rownames(coef_table)[-1], p_value = coef_table[-1, 4], bonferroni_p = adjusted_p), digits = 4)
+#After Bonferroni correction, lot area, living area, overall quality, and several other housing characteristics remained statistically significant predictors of sale price, while bedroom count, pool ownership, and year built did not (adjusted p > 0.05).
+```
+
+## 4. Iterative selection: targeted two-way and three-way interactions
+#The historical analysis alternated AIC/BIC searches, multiplicity checks, and second-/third-order interactions. Here I transparently compare a prespecified collection of those original terms rather than claiming to reconstruct every historical search. All required main effects are retained (hierarchical modeling). Rare pool homes can produce unstable interaction estimates.
+```{r interactions}
+# Fit from the full main-effects model so interaction parent terms exist.
+two_way <- update(full_model, . ~ . + Gr.Liv.Area:Overall.Qual +
+                    Total.Bsmt.SF:Overall.Qual +
+                    Overall.Qual:Bedroom.AbvGr + has_pool:Year.Built +
+                    Garage.Area:Bedroom.AbvGr + Garage.Area:has_pool +
+                    Lot.Area:Mas.Vnr.Area + Lot.Frontage:Lot.Area)
+# Higher-order terms appeared in the original final equation.
+three_way <- update(two_way, . ~ . +
+                      Garage.Area:Bedroom.AbvGr:Year.Built +
+                      Total.Bsmt.SF:Overall.Qual:Year.Remod.Add)
+interaction_comparison <- data.frame(
+  model = c("Full main effects", "Two-way", "Three-way"),
+  AIC = sapply(list(full_model, two_way, three_way), AIC),
+  BIC = sapply(list(full_model, two_way, three_way), BIC),
+  adj_R2 = sapply(list(full_model, two_way, three_way), function(x) summary(x)$adj.r.squared)
+)
+knitr::kable(interaction_comparison, digits = 3)
+#Adding interaction terms improved model fit, with the three-way model achieving the lowest AIC and BIC and highest adjusted R^2 (0.888), although improvements over the two-way model were modest.
+
+anova(full_model, two_way, three_way)
+#Adding two-way interactions significantly improved model fit (F = 78.78, p < 0.001), while three-way interactions provided a smaller but statistically significant additional improvement (F = 8.87, p < 0.001). This suggests that relationships between housing characteristics help explain variation in sale prices beyond their individual effects.
+
+# Multiplicity-adjusted p-values for the three-way candidate (exploratory only).
+three_coefs <- summary(three_way)$coefficients
+three_bonf <- p.adjust(three_coefs[-1, 4], method = "bonferroni")
+knitr::kable(data.frame(term = rownames(three_coefs)[-1],
+                        p = three_coefs[-1, 4], p_bonferroni = three_bonf), digits = 4)
+
+#After Bonferroni correction, several housing characteristics and three two-way interactions remained statistically significant, including living area × overall quality and lot area × frontage. Neither three-way interaction remained significant (adjusted p > 0.05), suggesting limited evidence for higher-order effects.
+```
+
+## 5. Compare the focal estimates across specifications
+# A coefficient involved in interactions is conditional on the values of the other interacting variables. In particular, the pool coefficient alone is **not** the overall value added by a pool. Coefficients can be unstable because very few houses have pools.
+```{r focal-estimates}
+focal <- c("Lot.Area", "Bedroom.AbvGr", "has_pool")
+models_to_compare <- list(Baseline = base_model, Full = full_model,
+                          AIC = aic_model, BIC = bic_model,
+                          Two_way = two_way, Three_way = three_way)
+focal_results <- do.call(rbind, lapply(names(models_to_compare), function(nm) {
+  cf <- coef(models_to_compare[[nm]])
+  data.frame(model = nm, predictor = focal,
+             estimate = unname(cf[focal]), row.names = NULL)
+})) #Extract coefficients from each model. Selects coefficients for the three focal predictors.Creates a table containing the model name, predictor, and estimated coefficient.Combines all results into one table using rbind.
+knitr::kable(focal_results, digits = 2)
+
+```
+
+## 6. Save candidate models
+```{r save}
+saveRDS(list(baseline = base_model, full = full_model, aic = aic_model,
+             bic = bic_model, interaction = three_way, two_way = two_way, three_way = three_way), "data/models.rds")
+```

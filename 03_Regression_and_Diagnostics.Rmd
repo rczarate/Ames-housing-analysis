@@ -1,0 +1,94 @@
+---
+title: "Ames Housing | 03 Diagnostics and Five-Fold Validation"
+output: html_document
+---
+
+## Purpose
+My original work evaluated residual assumptions, influential observations using Cook's distance, Bonferroni-adjusted confidence intervals, and five-fold cross-validated prediction error. This notebook retains those techniques, while reporting newly calculated results from the real Ames dataset rather than copying historical estimates.
+
+```{r setup}
+model_data <- readRDS("data/model_data.rds")
+models <- readRDS("data/models.rds")
+fit <- models$interaction
+stopifnot(all(all.vars(formula(fit)) %in% names(model_data)))
+```
+
+## 1. Model diagnostics and influential observations
+# Cook's distance identifies observations worth investigating, not rows that must automatically be deleted. In my historical project I explored removing two influential cases; here I report a sensitivity analysis rather than silently removing them.
+```{r diagnostics, fig.width=8, fig.height=7}
+par(mfrow = c(2, 2))
+plot(fit)
+par(mfrow = c(1, 1))
+cooks <- cooks.distance(fit)
+plot(cooks, type = "h", ylab = "Cook's distance", main = "Influential observations")
+head(sort(cooks, decreasing = TRUE), 10)
+```
+
+## 2. Sensitivity to influential observations
+```{r sensitivity}
+flag <- is.finite(cooks) & cooks > 4 / nobs(fit)
+cat("Flagged rows:", sum(flag), "of", length(flag), "\n")
+if (sum(!flag) > length(coef(fit)) + 10) {
+  fit_sensitivity <- lm(formula(fit), data = model.frame(fit)[!flag, , drop = FALSE])
+  data.frame(model = c("Original", "Excluding flagged"),
+             residual_SE = c(summary(fit)$sigma, summary(fit_sensitivity)$sigma),
+             adjusted_R2 = c(summary(fit)$adj.r.squared, summary(fit_sensitivity)$adj.r.squared))
+}
+## Identified influential observations using Cook's distance and assessed their impact on model fit by comparing regression results before and after their exclusion.
+
+# Flags influential observations using Cook's distance greater than 4/n.
+# Counts how many observations are flagged.
+# Refits the regression model after excluding those observations, provided enough data remain.
+# Compares model performance before and after exclusion using residual standard error and adjusted R^2.
+
+# Residual standard error: Decreased from $27,859 to $16,853, indicating smaller prediction errors.
+#Adjusted R^2: Increased from 0.888 to 0.944, meaning the model explained approximately 94.4% of sale-price variation after excluding flagged observations, compared with 88.8% originally.
+# Excluding observations flagged by Cook's distance reduced residual error by approximately 40% and increased adjusted R^2 from 0.888 to 0.944, suggesting that influential observations substantially affected model fit.
+
+```
+
+## 3. Bonferroni-adjusted confidence intervals
+#These intervals adjust for the number of non-intercept coefficients. In interaction models, a main-effect coefficient is conditional on the other interacting variables, so it should not be interpreted as a universal dollar effect.
+```{r intervals}
+num_tests <- length(coef(fit)) - 1
+ci <- confint(fit, level = 1 - 0.05 / num_tests)
+knitr::kable(ci, digits = 3)
+```
+
+## 4. Five-fold cross-validation
+#We report a fixed-formula CV for **main-effects models** using numerical and simple categorical terms with adequate representation. Rare levels in high-dimensional neighborhood/finish terms and very sparse pool interactions can make held-out predictions undefined. The full interaction fit remains a descriptive/inferential sensitivity model, **not** the model evaluated here. Model selection occurs before CV, so these are non-nested estimates and may be optimistic.
+```{r cv}
+set.seed(191)
+k <- 5
+# Stable, interpretable formulas for fair held-out prediction.
+cv_formulas <- list(
+  Focal = SalePrice ~ Lot.Area + Bedroom.AbvGr + has_pool,
+  Expanded = SalePrice ~ Lot.Area + Bedroom.AbvGr + has_pool +
+    Gr.Liv.Area + Total.Bsmt.SF + Garage.Area + Overall.Qual +
+    Year.Built + Year.Remod.Add + Lot.Frontage + BsmtFin.SF.1 +
+    Mas.Vnr.Area + Full.Bath + Fireplaces
+)
+fold <- sample(rep(seq_len(k), length.out = nrow(model_data)))
+cv_results <- do.call(rbind, lapply(names(cv_formulas), function(nm) {
+  f <- cv_formulas[[nm]]
+  sqerr <- numeric(0)
+  for (i in seq_len(k)) {
+    train <- model_data[fold != i, , drop = FALSE]
+    test <- model_data[fold == i, , drop = FALSE]
+    fit_fold <- lm(f, data = train)
+    prediction <- predict(fit_fold, newdata = test)
+    sqerr <- c(sqerr, (test$SalePrice - prediction)^2)
+  }
+  full_fit <- lm(f, data = model_data)
+  data.frame(model = nm, CV_RMSE = sqrt(mean(sqerr)),
+             In_sample_RSE = summary(full_fit)$sigma)
+}))
+knitr::kable(cv_results, digits = 2)
+#The expanded model reduced cross-validated prediction error by approximately 53% compared with the focal model, demonstrating substantially better predictive performance on held-out observations.
+
+#The expanded regression model substantially outperformed the baseline model, reducing cross-validated RMSE from $82,839 to $38,810 (53%). While interaction terms improved in-sample model fit, coefficient instability and influential observations highlighted the importance of model diagnostics and sensitivity analysis. Overall, the findings demonstrate the value of incorporating multiple housing characteristics while balancing model complexity, interpretability, and predictive performance.
+
+```
+
+## Historical research questions and careful interpretation
+The original study sought estimates for lot-area price gradients, bedrooms, and the presence of a pool. In the interaction models, these associations depend on other property attributes and cannot be interpreted using the isolated main-effect coefficient. The observational data do not establish causal effects. Compare diagnostics, coefficient stability, and out-of-sample errors before choosing a model. Results from the original 2,000-home analysis cannot be numerically reproduced without the original sampling and preprocessing decisions.
