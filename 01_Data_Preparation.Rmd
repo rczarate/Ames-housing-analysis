@@ -40,7 +40,7 @@ ggplot(housing, aes(x = factor(Bedroom.AbvGr), y = SalePrice)) + geom_boxplot() 
 ```
 
 ## 4. Original-style univariate screening and pairwise plots
-The original report used single-predictor R-squared comparisons as one exploratory screening tool. These are descriptive and do not measure adjusted or causal effects.
+These are descriptive and do not measure adjusted or causal effects.
 ```{r univariate-screen}
 candidates <- c("Lot.Area", "Gr.Liv.Area", "Bedroom.AbvGr", "Pool.Area",
                 "Overall.Qual", "Total.Bsmt.SF", "Garage.Area",
@@ -60,7 +60,7 @@ knitr::kable(univariate[order(-univariate$R2), ], digits = 3)
 ```
 
 ## 5. Pairwise plots and correlation screening
-As in my original project, I examine correlated predictors before fitting multivariable models. Pairwise correlations are descriptive screening tools, not automatic rules for excluding variables.
+Examine correlated predictors before fitting multivariable models. Pairwise correlations are descriptive screening tools, not automatic rules for excluding variables.
 ```{r correlations}
 vars <- c("SalePrice", "Lot.Area", "Lot.Frontage", "Gr.Liv.Area", "X1st.Flr.SF", "X2nd.Flr.SF", "Total.Bsmt.SF", "Bsmt.Unf.SF", "Garage.Area", "Garage.Cars", "Overall.Qual", "Bedroom.AbvGr")
 num <- housing[, vars]
@@ -69,7 +69,7 @@ pairs(num[, c("SalePrice", "Lot.Area", "Gr.Liv.Area", "Total.Bsmt.SF", "Garage.A
 ```
 
 ## 6. Construct the pool indicator and a modeling sample
-The original project recoded pool area to a binary indicator to study whether a home had a pool. I retain the raw pool area and create a separate indicator; the sample for modeling is limited to complete cases for the prespecified candidate predictors.
+Retain the raw pool area and create a separate indicator; the sample for modeling is limited to complete cases for the prespecified candidate predictors.
 ```{r modeling-data}
 housing$has_pool <- as.integer(housing$Pool.Area > 0)
 model_vars <- c("SalePrice", "Lot.Frontage", "Total.Bsmt.SF", "Lot.Area", "Garage.Area", "Gr.Liv.Area", "Neighborhood", "Overall.Qual", "Year.Built", "Year.Remod.Add", "Mas.Vnr.Area", "BsmtFin.SF.1", "Bedroom.AbvGr", "Garage.Finish", "has_pool", "Kitchen.Qual", "Full.Bath", "Fireplaces")
