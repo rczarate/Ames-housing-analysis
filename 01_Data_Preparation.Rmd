@@ -14,7 +14,7 @@ library(knitr)
 ```
 
 ## 1. Import the original dataset
-The `ames_raw` dataset preserves the original field names and original 82-column structure. We convert spaces to periods to match the notation in my original R code.
+The `ames_raw` dataset preserves the original field names and original 82-column structure.
 ```{r import}
 data("ames_raw", package = "AmesHousing")
 housing <- as.data.frame(ames_raw)
